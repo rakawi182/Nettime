@@ -44,6 +44,14 @@ button:focus-visible{outline:2px solid var(--fg);outline-offset:3px}
 <div><dt>Network uncertainty bound</dt><dd id="unc">–</dd></div>
 <div><dt>Local clock offset</dt><dd id="off">–</dd></div>
 <div><dt>Local time</dt><dd id="loc">–</dd></div>
+<div><dt>Julian Date (UTC)</dt><dd id="jd">–</dd></div>
+<div><dt>Day of year (UTC)</dt><dd id="doy">–</dd></div>
+<div style="grid-column:1/-1"><dt>Terrestrial Time (TT = UTC + 69.184 s)</dt><dd id="tt">–</dd></div>
+<div style="grid-column:1/-1"><dt>UT1 (Earth rotation time)</dt><dd id="ut1">–</dd></div>
+<div style="grid-column:1/-1"><dt>UT1 − UTC · IERS Bulletin A, 24 Dec 2026 prediction</dt><dd id="dut1">–</dd></div>
+<div><dt>DUT1 (time signals)</dt><dd id="sig">–</dd></div>
+<div><dt>ΔT = TT − UT1</dt><dd id="dt">–</dd></div>
+<div style="grid-column:1/-1"><dt>LOD − 86400 s (daily, predicted)</dt><dd id="lod">–</dd></div>
 </dl>
 <button id="btn">Resynchronize</button>
 <p id="status" role="status"></p>
@@ -51,7 +59,28 @@ button:focus-visible{outline:2px solid var(--fg);outline-offset:3px}
 </main>
 <script>
 const $=id=>document.getElementById(id);
-let base=null,p0=0;
+// UT1-UTC (units of 10 us), daily. IERS Bulletin A, 24 Dec 2026.
+const UT1=[-10804,-10956,-11101,-11228,-11333,-11413,-11484,-11558,-11646,-11760,-11900,-12059,-12224,-12384,-12523,-12634,-12719,-12784,-12836,-12882,-12927,-12977,-13038,-13115,-13209,-13318,-13439,-13569,-13700,-13824,-13933,-14023,-14095,-14155,-14218,-14299,-14407,-14545,-14706,-14875,-15037,-15179,-15295,-15386,-15455,-15507,-15549,-15587,-15631,-15687,-15761,-15855,-15968,-16097,-16236,-16377,-16511,-16632,-16733,-16816,-16886,-16954,-17034,-17139,-17275,-17442,-17627,-17815,-17992,-18148,-18279,-18386,-18474,-18549,-18620,-18693,-18776,-18876,-18995,-19135,-19294,-19465,-19642,-19814,-19973,-20112,-20231,-20334,-20430,-20533,-20654,-20802,-20978,-21176,-21385,-21589,-21776,-21939,-22077,-22192,-22292,-22384,-22475,-22573,-22719,-22865,-23010,-23156,-23302,-23465,-23627,-23790,-23952,-24115,-24226,-24337,-24447,-24558,-24669,-24851,-25033,-25214,-25396,-25578,-25692,-25806,-25920,-26034,-26148,-26237,-26326,-26415,-26504,-26593,-26740,-26888,-27035,-27183,-27330,-27421,-27512,-27602,-27693,-27784,-27897,-28009,-28122,-28234,-28347,-28458,-28568,-28679,-28789,-28900,-28928,-28956,-28984,-29012,-29040,-29106,-29171,-29237,-29302,-29368,-29436,-29504,-29571,-29639,-29707,-29729,-29750,-29772,-29793,-29815,-29892,-29970,-30047,-30125,-30202,-30199,-30197,-30194,-30192,-30189,-30184,-30180,-30175,-30171,-30166,-30234,-30303,-30371,-30440,-30508,-30537,-30566,-30594,-30623,-30652,-30703,-30754,-30804,-30855,-30906,-30916,-30926,-30936,-30946,-30956,-30884,-30812,-30740,-30668,-30596,-30593,-30591,-30588,-30586,-30583,-30596,-30610,-30623,-30637,-30650,-30642,-30635,-30627,-30620,-30612,-30671,-30729,-30788,-30846,-30905,-30872,-30839,-30805,-30772,-30739,-30695,-30650,-30606,-30561,-30517,-30516,-30515,-30515,-30514,-30513,-30465,-30416,-30368,-30319,-30271,-30293,-30315,-30338,-30360,-30382,-30386,-30390,-30394,-30398,-30402,-30352,-30302,-30253,-30203,-30153,-30168,-30183,-30199,-30214,-30229,-30239,-30249,-30258,-30268,-30278,-30276,-30274,-30271,-30269,-30267,-30337,-30406,-30476,-30545,-30615,-30607,-30599,-30590,-30582,-30574,-30578,-30582,-30586,-30590,-30594,-30653,-30711,-30770,-30828,-30887,-30907,-30926,-30946,-30965,-30985,-31057,-31129,-31200,-31272,-31344,-31383,-31422,-31460,-31499,-31538,-31518,-31499,-31479,-31460,-31440,-31482,-31525,-31567,-31610,-31652,-31663,-31673,-31684,-31694,-31705,-31717,-31730,-31742,-31755,-31767,-31843,-31919,-31995,-32071,-32147,-32155,-32162,-32170,-32177,-32185,-32214,-32243,-32273,-32302,-32331,-32385,-32439,-32494,-32548,-32602,-32590,-32578,-32567,-32555,-32543,-32603,-32663,-32724,-32784,-32844];
+const SIG=[["2026-10-29",-0.1]];
+function dut1(ms){
+  const x=(ms/86400000+40587-61392);
+  if(x<0||x>UT1.length-1)return null;
+  const i=Math.min(Math.floor(x),UT1.length-2);
+  return (UT1[i]+(UT1[i+1]-UT1[i])*(x-i))/1e5;
+}
+let base=null,p0=0,offline=false;
+const KEY="nettime_offset";
+function load(){
+  try{const v=JSON.parse(localStorage.getItem(KEY));if(v&&Number.isFinite(v.off)&&Number.isFinite(v.at))return v}catch(e){}
+  return null;
+}
+function fallback(){
+  const v=load(),off=v?v.off:0;
+  offline=true;base=Date.now()+off;p0=performance.now();
+  $("rtt").textContent=$("unc").textContent="–";
+  $("off").textContent=v?(off>=0?"+":"")+off.toFixed(0)+" ms (saved)":"–";
+  $("status").textContent=v?"Offline estimate: device clock corrected by last sync ("+new Date(v.at).toISOString().slice(0,16).replace("T"," ")+" UTC).":"Offline estimate: never synchronized, showing the device clock.";
+}
 async function sample(){
   const p1=performance.now();
   const r=await fetch("https://cloudflare.com/cdn-cgi/trace",{cache:"no-store",signal:AbortSignal.timeout(5000)});
@@ -67,23 +96,36 @@ async function sync(){
   for(let i=0;i<6;i++){try{s.push(await sample())}catch(e){}}
   if(s.length){
     const best=s.sort((a,b)=>a.rtt-b.rtt)[0];
-    base=best.t;p0=best.p;
+    base=best.t;p0=best.p;offline=false;
     $("rtt").textContent=best.rtt.toFixed(1)+" ms";
     $("unc").textContent="±"+(best.rtt/2).toFixed(1)+" ms";
     const off=base+performance.now()-p0-Date.now();
     $("off").textContent=(off>=0?"+":"")+off.toFixed(0)+" ms";
+    try{localStorage.setItem(KEY,JSON.stringify({off,at:Math.round(Date.now()+off)}))}catch(e){}
     $("status").textContent=`Synchronized (${s.length} of 6 samples valid)`;
-  }else $("status").textContent="Synchronization failed. Check your connection, then select Resynchronize.";
+  }else fallback();
   $("btn").disabled=false;
 }
 function render(){
   if(base!==null){
     const d=new Date(base+performance.now()-p0),iso=d.toISOString();
     $("utc").textContent=iso.slice(11,23);
-    $("date").textContent=iso.slice(0,10)+" UTC";
+    $("date").textContent=iso.slice(0,10)+" UTC"+(offline?" · offline estimate":"");
     const tai=new Date(d.getTime()+37000).toISOString();
     $("tai").textContent=tai.slice(11,23);
     $("taidate").textContent=tai.slice(0,10)+" TAI (UTC + 37 s)";
+    $("jd").textContent=(d.getTime()/86400000+2440587.5).toFixed(5);
+    $("doy").textContent=Math.floor((d.getTime()-Date.UTC(d.getUTCFullYear(),0,0))/86400000);
+    $("tt").textContent=new Date(d.getTime()+69184).toISOString().replace("T"," ").slice(0,23);
+    const du=dut1(d.getTime());
+    $("dut1").textContent=du===null?"Data out of range":du.toFixed(4)+" s";
+    $("ut1").textContent=du===null?"–":new Date(d.getTime()+Math.round(du*1000)).toISOString().slice(11,23);
+    $("dt").textContent=du===null?"–":(69.184-du).toFixed(4)+" s";
+    const sig=SIG.filter(x=>Date.parse(x[0])<=d.getTime()).pop();
+    $("sig").textContent=sig?(sig[1]>0?"+":"")+sig[1].toFixed(1)+" s":"–";
+    const h=d.getTime()-43200000,a=dut1(h),b=dut1(h+86400000),c=dut1(h+172800000);
+    const f=((d.getTime()/86400000-0.5)%1+1)%1;
+    $("lod").textContent=c===null||a===null?"–":(((a-b)*(1-f)+(b-c)*f)*1000).toFixed(2)+" ms";
     $("loc").textContent=d.toLocaleTimeString("en-GB",{timeZoneName:"short"});
   }
   requestAnimationFrame(render);
