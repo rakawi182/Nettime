@@ -1,0 +1,60 @@
+name: Perbarui data UT1
+on:
+  schedule:
+    - cron: "0 6 * * 5"   # Jumat 13:00 WIB
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+jobs:
+  ut1:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ambil Bulletin A dan isi index.html
+        run: |
+          curl -fsSL --retry 3 https://maia.usno.navy.mil/ser7/ser7.dat -o ser7.dat
+          python3 - <<'PY'
+          import re, datetime
+          t = open('ser7.dat').read()
+          d = {}
+          # pengamatan 7 hari terakhir, lalu prediksi
+          for m in re.finditer(r'^\s*\d\d +\d+ +\d+ +(\d{5})(?: +-?[\d.]+){4} +(-?[\d.]+) +[\d.]+\s*$', t, re.M):
+              d[int(m[1])] = float(m[2])
+          for m in re.finditer(r'^\s*\d{4} +\d+ +\d+ +(\d{5}) +-?[\d.]+ +-?[\d.]+ +(-?[\d.]+)\s*$', t, re.M):
+              d[int(m[1])] = float(m[2])
+          start = min(d)
+          v = []
+          m = start
+          while m in d:
+              v.append(round(d[m] * 1e5))
+              m += 1
+          assert len(v) > 300, 'data tidak lengkap'
+          issued = re.search(r'(\d{1,2} \w+ \d{4}) +Vol\.', t)[1]
+          issued = datetime.datetime.strptime(issued, '%d %B %Y').strftime('%d %b %Y')
+          sig = sorted((datetime.datetime.strptime(x, '%d %B %Y').strftime('%Y-%m-%d'), float(n))
+                       for n, x in re.findall(r'= *([+-]?\d\.\d) seconds beginning (\d{1,2} \w+ \d{4})', t))
+          assert sig, 'DUT1 tidak ditemukan'
+          s = open('index.html').read()
+          def sub(pat, new):
+              global s
+              s, n = re.subn(pat, lambda _: new, s)
+              assert n == 1, pat
+          sub(r'// UT1-UTC \(units.*', '// UT1-UTC (units of 10 us), daily. IERS Bulletin A, ' + issued + '.')
+          sub(r'const UT1=\[[^\]]*\];', 'const UT1=[' + ','.join(map(str, v)) + '];')
+          sub(r'const SIG=\[.*?\];', 'const SIG=[' + ','.join('["%s",%s]' % p for p in sig) + '];')
+          sub(r'40587-\d{5}\)', '40587-%d)' % start)
+          sub(r'IERS Bulletin A, [^<]*? prediction</dt>', 'IERS Bulletin A, ' + issued + ' prediction</dt>')
+          open('index.html', 'w').write(s)
+          PY
+          rm ser7.dat
+      - name: Simpan dan terbitkan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --quiet && exit 0
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git commit -am "Perbarui data UT1"
+          git push
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
