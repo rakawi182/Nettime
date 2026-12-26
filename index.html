@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#050b18">
+<title>High-Resolution Network Time</title>
+<link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;500&family=JetBrains+Mono:wght@300;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#050b18;--fg:#e6f6ff;--dim:#7f9bb8;--a:#4de8ff;--b:#8b7bff;--line:rgba(120,190,255,.2)}
+*{box-sizing:border-box;margin:0}
+body{min-height:100vh;display:grid;place-items:center;padding:24px 16px;color:var(--fg);font:300 15px/1.6 "Exo 2",system-ui,sans-serif;
+background:radial-gradient(circle at 50% 0,#14284d,transparent 60%),var(--bg)}
+main{width:min(720px,100%);text-align:center}
+h1{font-weight:500;font-size:clamp(20px,5vw,30px)}
+.sub{color:var(--dim)}
+.panel{margin:28px 0;padding:32px 12px;border:1px solid var(--line);border-radius:20px;background:rgba(20,40,80,.3);box-shadow:0 0 50px rgba(77,232,255,.12),inset 0 0 30px rgba(139,123,255,.1)}
+#tai{margin-top:20px;padding-top:16px;border-top:1px solid var(--line);font:300 clamp(26px,7vw,46px)/1.3 "JetBrains Mono",monospace;font-variant-numeric:tabular-nums;color:var(--b)}
+#utc{font:300 clamp(36px,11vw,78px)/1.2 "JetBrains Mono",monospace;font-variant-numeric:tabular-nums;color:var(--a);text-shadow:0 0 18px rgba(77,232,255,.55)}
+dl{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+dl div{background:var(--bg);padding:14px 8px}
+dt{color:var(--dim);font-size:13px}
+dd{font:500 15px "JetBrains Mono",monospace}
+button{margin:24px 0 12px;padding:11px 26px;font:500 15px "Exo 2",sans-serif;color:var(--bg);background:linear-gradient(90deg,var(--a),var(--b));border:0;border-radius:40px;cursor:pointer}
+button:disabled{opacity:.5}
+button:focus-visible{outline:2px solid var(--fg);outline-offset:3px}
+.note{color:var(--dim);font-size:13px}
+</style>
+</head>
+<body>
+<main>
+<h1>High-Resolution Network Time</h1>
+<p class="sub">Server-referenced Coordinated Universal Time (UTC)</p>
+<section class="panel">
+<div id="utc">--:--:--.---</div>
+<p id="date" class="sub">Awaiting synchronization</p>
+<div id="tai">--:--:--.---</div>
+<p id="taidate" class="sub">International Atomic Time (TAI = UTC + 37 s)</p>
+</section>
+<dl>
+<div><dt>Round-trip delay</dt><dd id="rtt">–</dd></div>
+<div><dt>Network uncertainty bound</dt><dd id="unc">–</dd></div>
+<div><dt>Local clock offset</dt><dd id="off">–</dd></div>
+<div><dt>Local time</dt><dd id="loc">–</dd></div>
+</dl>
+<button id="btn">Resynchronize</button>
+<p id="status" role="status"></p>
+<p class="note">Method: the minimum-delay sample of six HTTPS requests to Cloudflare, assuming symmetric network paths, advanced by a monotonic browser timer. This is not the NTP protocol. TAI is derived from UTC using the 37 s offset (IERS Bulletin C 72), not read from an atomic clock. The uncertainty bound excludes server clock error; display precision depends on the browser.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let base=null,p0=0;
+async function sample(){
+  const p1=performance.now();
+  const r=await fetch("https://cloudflare.com/cdn-cgi/trace",{cache:"no-store",signal:AbortSignal.timeout(5000)});
+  const text=await r.text();
+  const p4=performance.now();
+  const ts=Number(text.match(/^ts=([\d.]+)/m)[1])*1000;
+  return {rtt:p4-p1,t:ts+(p4-p1)/2,p:p4};
+}
+async function sync(){
+  $("btn").disabled=true;
+  $("status").textContent="Synchronizing…";
+  const s=[];
+  for(let i=0;i<6;i++){try{s.push(await sample())}catch(e){}}
+  if(s.length){
+    const best=s.sort((a,b)=>a.rtt-b.rtt)[0];
+    base=best.t;p0=best.p;
+    $("rtt").textContent=best.rtt.toFixed(1)+" ms";
+    $("unc").textContent="±"+(best.rtt/2).toFixed(1)+" ms";
+    const off=base+performance.now()-p0-Date.now();
+    $("off").textContent=(off>=0?"+":"")+off.toFixed(0)+" ms";
+    $("status").textContent=`Synchronized (${s.length} of 6 samples valid)`;
+  }else $("status").textContent="Synchronization failed. Check your connection, then select Resynchronize.";
+  $("btn").disabled=false;
+}
+function render(){
+  if(base!==null){
+    const d=new Date(base+performance.now()-p0),iso=d.toISOString();
+    $("utc").textContent=iso.slice(11,23);
+    $("date").textContent=iso.slice(0,10)+" UTC";
+    const tai=new Date(d.getTime()+37000).toISOString();
+    $("tai").textContent=tai.slice(11,23);
+    $("taidate").textContent=tai.slice(0,10)+" TAI (UTC + 37 s)";
+    $("loc").textContent=d.toLocaleTimeString("en-GB",{timeZoneName:"short"});
+  }
+  requestAnimationFrame(render);
+}
+$("btn").onclick=sync;
+sync();render();
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)sync()});
+</script>
+</body>
+</html>
