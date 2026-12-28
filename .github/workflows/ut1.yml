@@ -11,11 +11,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyerfa==2.0.1.5
       - name: Ambil Bulletin A dan isi index.html
         run: |
           curl -fsSL --retry 3 https://maia.usno.navy.mil/ser7/ser7.dat -o ser7.dat
           python3 - <<'PY'
-          import re, datetime
+          import re, datetime, math, erfa
           t = open('ser7.dat').read()
           d = {}
           # pengamatan 7 hari terakhir, lalu prediksi
@@ -35,6 +39,9 @@ jobs:
           sig = sorted((datetime.datetime.strptime(x, '%d %B %Y').strftime('%Y-%m-%d'), float(n))
                        for n, x in re.findall(r'= *([+-]?\d\.\d) seconds beginning (\d{1,2} \w+ \d{4})', t))
           assert sig, 'DUT1 tidak ditemukan'
+          # persamaan ekuinoks (IAU 2006/2000A), satuan 10 us, 0h TT
+          ee = [round(float(erfa.ee06a(2400000.5, start + i)) * 43200 / math.pi * 1e5)
+                for i in range(-1, len(v) + 2)]
           s = open('index.html').read()
           def sub(pat, new):
               global s
@@ -42,6 +49,8 @@ jobs:
               assert n == 1, pat
           sub(r'// UT1-UTC \(units.*', '// UT1-UTC (units of 10 us), daily. IERS Bulletin A, ' + issued + '.')
           sub(r'const UT1=\[[^\]]*\];', 'const UT1=[' + ','.join(map(str, v)) + '];')
+          sub(r'const EE0=\d+;', 'const EE0=%d;' % (start - 1))
+          sub(r'const EE=\[[^\]]*\];', 'const EE=[' + ','.join(map(str, ee)) + '];')
           sub(r'const SIG=\[.*?\];', 'const SIG=[' + ','.join('["%s",%s]' % p for p in sig) + '];')
           sub(r'40587-\d{5}\)', '40587-%d)' % start)
           sub(r'IERS Bulletin A, [^<]*? prediction</dt>', 'IERS Bulletin A, ' + issued + ' prediction</dt>')
